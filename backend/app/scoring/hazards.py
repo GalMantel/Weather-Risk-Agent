@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from app.scoring.config import (ALERT_KEYWORDS, ALERT_SEVERITY_SCORE, EXPOSURE_COMPONENTS,
                                 FORECAST_ANCHORS, HAZARDS)
-from app.scoring.normalise import clamp100, linear
+from app.scoring.normalise import linear
 
 
 def exposure_hazard(hazard: str, metrics: dict | None, nri: dict | None, coastal: bool) -> dict:
@@ -27,7 +27,7 @@ def exposure_hazard(hazard: str, metrics: dict | None, nri: dict | None, coastal
             missing.append(key)
             comps[key] = {"status": "missing", "weight": weight, "full_scale": full_scale}
             continue
-        s = clamp100(value) if source == "nri" else linear(value, full_scale)
+        s = linear(value, full_scale) if full_scale else 100.0 * float(value)  # flag: 0/1
         comps[key] = {"status": "used", "value": value, "score": round(s, 2), "weight": weight,
                       "full_scale": full_scale}
     used = [c for c in comps.values() if c["status"] == "used"]

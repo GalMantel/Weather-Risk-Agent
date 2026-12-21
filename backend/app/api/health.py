@@ -22,8 +22,8 @@ def health(request: Request):
     if llm is None:
         llm_s = "unavailable"
     else:
-        names = [p.name for p in (llm.primary, llm.fallback) if p is not None]
-        llm_s = "+".join(names) if len(names) > 1 else f"{names[0]} (no fallback)"
+        names = [f"{p.name}:{getattr(p, 'model', '')}".rstrip(":") for p in llm.providers]
+        llm_s = " -> ".join(names) if len(names) > 1 else f"{names[0]} (no fallback)"
     body = HealthOut(status="ok" if db == "ok" and llm else "degraded", db=db, llm=llm_s,
                      scheduler=st.scheduler is not None)
     return JSONResponse(body.model_dump(), status_code=200 if db == "ok" else 503)

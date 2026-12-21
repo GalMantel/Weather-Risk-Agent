@@ -77,10 +77,11 @@ async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRo
 
     def log_attempt(step: str):
         def _cb(a: dict):
+            who = f"{a['provider']}:{a['model']}" if a.get("provider") and a.get("model") else a.get("provider")
             if a.get("provider") and not a.get("error"):
-                providers.append(a["provider"])
+                providers.append(who)
             traces.add_step(trace_id, "error" if a.get("error") else "llm", step,
-                            provider=a.get("provider"), input={"attempt": a.get("attempt")},
+                            provider=who, input={"attempt": a.get("attempt")},
                             latency_ms=a.get("latency_ms"), tokens_in=a.get("tokens_in"),
                             tokens_out=a.get("tokens_out"), error=a.get("error"))
         return _cb

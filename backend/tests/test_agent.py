@@ -11,14 +11,15 @@ from app.scoring.service import ScoreContext
 from tests.fakes import FakeProvider, no_sleep
 from datetime import date
 
-NRI_KEYS = ["HRCN_RISKS", "CFLD_RISKS", "IFLD_RISKS", "HWAV_RISKS", "TRND_RISKS", "HAIL_RISKS",
-            "SWND_RISKS", "WNTW_RISKS", "ISTM_RISKS"]
+NRI_KEYS = ["HRCN_AFREQ", "CFLD_AFREQ", "IFLD_AFREQ", "HWAV_AFREQ", "TRND_AFREQ", "HAIL_AFREQ",
+            "SWND_AFREQ", "WNTW_AFREQ", "ISTM_AFREQ"]
 
 
 def archive_daily(snow):
     n = 3652
     return {"time": list(range(n)), "snowfall_sum": [snow] * n, "temperature_2m_min": [0.0] * n,
-            "temperature_2m_max": [20.0] * n, "precipitation_sum": [1.0] * n}
+            "temperature_2m_max": [20.0] * n, "precipitation_sum": [1.0] * n,
+            "wind_gusts_10m_max": [30.0] * n}
 
 
 def handler(request: httpx.Request) -> httpx.Response:

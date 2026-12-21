@@ -16,12 +16,14 @@ def load_snapshot(path: Path = SNAPSHOT) -> dict[str, dict[str, str]]:
         return {row["STCOFIPS"]: row for row in csv.DictReader(f)}
 
 
-NRI_FIELDS = ["HRCN_RISKS", "CFLD_RISKS", "IFLD_RISKS", "HWAV_RISKS", "TRND_RISKS",
-              "HAIL_RISKS", "SWND_RISKS", "WNTW_RISKS", "ISTM_RISKS"]
+# Annualized FREQUENCY fields (expected events per year in the county), not the *_RISKS /
+# *_EALS fields: those fold in population and building value, which saturates big urban counties.
+NRI_FIELDS = ["HRCN_AFREQ", "CFLD_AFREQ", "IFLD_AFREQ", "HWAV_AFREQ", "TRND_AFREQ",
+              "HAIL_AFREQ", "SWND_AFREQ", "WNTW_AFREQ", "ISTM_AFREQ"]
 
 
 def nri_for_county(fips: str, snapshot: dict[str, dict[str, str]] | None = None) -> dict | None:
-    """0-100 percentile fields as floats for one county. Blank = hazard not applicable -> 0.
+    """Annualized-frequency fields (events/yr) as floats for one county. Blank = hazard not applicable -> 0.
     Returns None when the county (or the snapshot file) is unavailable."""
     try:
         snap = snapshot if snapshot is not None else load_snapshot()

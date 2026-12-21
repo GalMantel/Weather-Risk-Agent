@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.scoring.config import (COLD_THRESHOLD_C, COMPOSITE_WEIGHTS, HAZARDS, HEAT_THRESHOLD_C,
-                                HEAVY_RAIN_MM, HEAVY_SNOW_CM, SNOW_DAY_CM)
+                                GUST_DAY_KMH, HEAVY_RAIN_MM, HEAVY_SNOW_CM, SNOW_DAY_CM)
 from app.scoring.hazards import current_all, exposure_hazard
 from app.scoring.normalise import band
 
@@ -21,7 +21,7 @@ def longest_streak(flags: list[bool]) -> int:
 
 def climate_metrics(daily: dict) -> dict:
     """Annualised metrics from an Open-Meteo daily payload (time, snowfall_sum,
-    temperature_2m_min/max, precipitation_sum). Counts are per-year averages."""
+    temperature_2m_min/max, precipitation_sum, wind_gusts_10m_max). Counts are per-year averages."""
     times = daily.get("time") or []
     n = len(times)
     if n == 0:
@@ -31,6 +31,7 @@ def climate_metrics(daily: dict) -> dict:
     tmin = daily.get("temperature_2m_min") or [None] * n
     tmax = daily.get("temperature_2m_max") or [None] * n
     prec = daily.get("precipitation_sum") or [None] * n
+    gust = daily.get("wind_gusts_10m_max") or [None] * n
 
     def per_year(vals, pred):
         return sum(1 for v in vals if v is not None and pred(v)) / years
@@ -47,6 +48,8 @@ def climate_metrics(daily: dict) -> dict:
     if _clean(prec):
         out["heavy_rain_days"] = per_year(prec, lambda v: v >= HEAVY_RAIN_MM)
         out["max_1day_precip"] = max(_clean(prec))
+    if _clean(gust):
+        out["gust_days"] = per_year(gust, lambda v: v > GUST_DAY_KMH)
     return out
 
 

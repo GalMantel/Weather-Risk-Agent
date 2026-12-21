@@ -15,7 +15,7 @@ from app.main import create_app
 class StubLLM:
     class P:
         name = "stub"
-    primary, fallback = P(), None
+    providers = [P()]
 
 
 def fake_agent(fail=False):

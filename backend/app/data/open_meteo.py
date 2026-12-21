@@ -11,7 +11,8 @@ from app.db.repositories import CacheRepo
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-ARCHIVE_VARS = "temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum"
+ARCHIVE_VARS = ("temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,"
+                "wind_gusts_10m_max")
 FORECAST_VARS = "temperature_2m_max,precipitation_sum,snowfall_sum,wind_gusts_10m_max"
 
 

@@ -2,8 +2,11 @@ from app.scoring import engine
 from app.scoring.normalise import band, linear
 from app.scoring.hazards import alert_hazard
 
-NRI = {k: 50.0 for k in ["HRCN_RISKS", "CFLD_RISKS", "IFLD_RISKS", "HWAV_RISKS", "TRND_RISKS",
-                         "HAIL_RISKS", "SWND_RISKS", "WNTW_RISKS", "ISTM_RISKS"]}
+from app.scoring.config import EXPOSURE_COMPONENTS
+
+# every FEMA frequency field at exactly half of its full-scale anchor -> each component scores 50
+NRI = {k: fs / 2 for comps in EXPOSURE_COMPONENTS.values()
+       for k, (src, _w, fs) in comps.items() if src == "nri"}
 
 
 def test_linear_and_band():
@@ -32,10 +35,15 @@ def test_exposure_golden():
     assert r["data_coverage"]["missing"] == []
 
 
-def test_hurricane_coastal_flag():
-    inland = engine.compute_exposure({}, NRI, False)["hurricane"]["score"]
-    coastal = engine.compute_exposure({}, NRI, True)["hurricane"]["score"]
-    assert inland == 35.0 and coastal == 65.0
+def test_hurricane_is_pure_frequency_and_ignores_coastal_flag():
+    def hur(freq, coastal):
+        return engine.compute_exposure({}, {**NRI, "HRCN_AFREQ": freq}, coastal)["hurricane"]["score"]
+    assert hur(0.305, True) == 100.0                     # Miami-Dade 0.305/yr -> clamped at full scale
+    assert hur(0.1836, True) == round(0.1836 / 0.25 * 100, 2)   # Harris (Houston)
+    assert hur(0.1553, True) < hur(0.1836, True)         # New York below Houston
+    assert hur(0.038, False) < 20                        # Fulton (Atlanta): occasional remnants only
+    assert hur(0.1, True) == hur(0.1, False)             # no coastal bonus
+    assert hur(0.0, True) == 0.0
 
 
 def test_missing_inputs_lowers_confidence_and_renormalises():
@@ -88,11 +96,11 @@ def test_winter_component_is_used_or_missing_never_both():
     from app.scoring.config import EXPOSURE_COMPONENTS
     from app.scoring.hazards import exposure_hazard
     metrics = {"snow_days": 20.0, "heavy_snow_days": 1.0}      # cold_days absent
-    nri = {"WNTW_RISKS": 90.0}                                  # ISTM_RISKS absent
+    nri = {"WNTW_AFREQ": 12.5}                                 # ISTM_AFREQ absent
     r = exposure_hazard("winter", metrics, nri, coastal=False)
     used, missing = _statuses(r)
-    assert used == {"snow_days", "heavy_snow_days", "WNTW_RISKS"}
-    assert missing == {"cold_days", "ISTM_RISKS"}
+    assert used == {"snow_days", "heavy_snow_days", "WNTW_AFREQ"}
+    assert missing == {"cold_days", "ISTM_AFREQ"}
     assert not used & missing
     assert used | missing == set(EXPOSURE_COMPONENTS["winter"])   # every component accounted for
     assert set(r["missing"]) == missing                           # coverage list matches statuses
@@ -105,8 +113,8 @@ def test_winter_component_is_used_or_missing_never_both():
 def test_missing_components_do_not_affect_score_but_are_listed():
     from app.scoring.hazards import exposure_hazard
     full = exposure_hazard("winter", {"snow_days": 30, "heavy_snow_days": 3, "cold_days": 30},
-                           {"WNTW_RISKS": 50.0, "ISTM_RISKS": 50.0}, False)
-    nri_only = exposure_hazard("winter", None, {"WNTW_RISKS": 50.0, "ISTM_RISKS": 50.0}, False)
+                           {"WNTW_AFREQ": 12.5, "ISTM_AFREQ": 0.75}, False)
+    nri_only = exposure_hazard("winter", None, {"WNTW_AFREQ": 12.5, "ISTM_AFREQ": 0.75}, False)
     assert nri_only["score"] == 50.0                              # renormalised over used weights
     assert set(nri_only["missing"]) == {"snow_days", "heavy_snow_days", "cold_days"}
     assert not (_statuses(full)[1])                               # nothing missing when all present
@@ -116,7 +124,7 @@ def test_all_hazards_partition_components_for_every_input_combination():
     from app.scoring.config import EXPOSURE_COMPONENTS, HAZARDS
     from app.scoring.hazards import exposure_hazard
     for hz in HAZARDS:
-        for metrics, nri in ((None, None), ({}, {}), (None, {"HRCN_RISKS": 10.0, "TRND_RISKS": 5.0})):
+        for metrics, nri in ((None, None), ({}, {}), (None, {"HRCN_AFREQ": 0.1, "TRND_AFREQ": 0.5})):
             r = exposure_hazard(hz, metrics, nri, coastal=True)
             used, missing = _statuses(r)
             assert not used & missing and used | missing == set(EXPOSURE_COMPONENTS[hz])
@@ -127,3 +135,21 @@ def test_rank_hubs_coverage_is_qualified_per_hub():
     from app.agent.tools import _merge_cov
     cov = _merge_cov([{"missing": ["winter.cold_days"]}, {"missing": []}], ["chicago", "denver"])
     assert cov["missing"] == ["chicago:winter.cold_days"]         # denver is not implicated
+
+
+def test_severe_storm_has_gust_days_component_from_open_meteo_history():
+    daily = {"time": list(range(730)), "wind_gusts_10m_max": [70.0 if i < 60 else 20.0 for i in range(730)]}
+    m = engine.climate_metrics(daily)
+    assert round(m["gust_days"], 2) == round(60 / (730 / 365.25), 2)     # days/yr above 60 km/h
+    r = engine.compute_exposure(m, NRI, False)["severe_storm"]
+    assert r["components"]["gust_days"]["status"] == "used"
+    assert r["components"]["gust_days"]["full_scale"] == 30
+    no_gust = engine.compute_exposure({}, NRI, False)["severe_storm"]
+    assert "gust_days" in no_gust["data_coverage"]["missing"] or "severe_storm.gust_days" in no_gust["data_coverage"]["missing"]
+
+
+def test_scores_use_frequency_so_urban_counties_do_not_saturate():
+    # same frequencies, any population: score depends only on events/yr
+    lo = engine.compute_exposure({}, {**NRI, "TRND_AFREQ": 0.1, "HAIL_AFREQ": 1, "SWND_AFREQ": 1}, False)["severe_storm"]["score"]
+    hi = engine.compute_exposure({}, {**NRI, "TRND_AFREQ": 0.9, "HAIL_AFREQ": 8, "SWND_AFREQ": 6}, False)["severe_storm"]["score"]
+    assert hi > lo + 30

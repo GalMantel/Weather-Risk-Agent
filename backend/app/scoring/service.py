@@ -13,7 +13,7 @@ from app.data import fema_nri, nws, open_meteo
 from app.db.repositories import CacheRepo, HubDTO, ScoreRepo
 from app.scoring import engine
 
-DATA_VERSION = "v1"
+DATA_VERSION = "v2"  # v2: FEMA *_AFREQ frequency components + gust_days (v1 used *_RISKS)
 
 
 @dataclass
@@ -89,7 +89,8 @@ async def get_scores(hub: HubDTO, kind: str, ctx: ScoreContext) -> dict:
     if kind == "exposure":
         repo = ScoreRepo(ctx.session)
         stored = {h: repo.latest(hub.id, "exposure", h) for h in (*engine.HAZARDS, "composite")}
-        if all(stored.values()) and not any(s.data_coverage.get("missing") for s in stored.values()):
+        if (all(stored.values()) and all(s.data_version == DATA_VERSION for s in stored.values())
+                and not any(s.data_coverage.get("missing") for s in stored.values())):
             return {"scores": {h: {"score": s.score, "band": s.band, "components": s.components,
                                    "data_coverage": s.data_coverage} for h, s in stored.items()},
                     "sources": ["Open-Meteo archive", "FEMA NRI"]}

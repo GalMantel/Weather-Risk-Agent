@@ -12,6 +12,13 @@ _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(_ROOT_ENV, ".env"), extra="ignore")
 
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings,
+                                   file_secret_settings):
+        # .env beats stray shell/OS environment variables (e.g. a global OPENAI_MODEL); real
+        # environment variables still apply when there is no .env (Docker, hosted deploys).
+        return init_settings, dotenv_settings, env_settings, file_secret_settings
+
     database_url: str = "sqlite:///./weather_risk.db"
 
     llm_primary: str = "anthropic"
@@ -19,9 +26,19 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
+    anthropic_fallback_model: str = "claude-haiku-5-5"  # cheaper Claude tried before OpenAI; "" = off
     openai_model: str = "gpt-4o"
+    # Per-provider sampling temperature. None = don't send it (some models reject the parameter);
+    # if a configured value is rejected the provider drops it and retries once.
+    anthropic_temperature: float | None = None
+    openai_temperature: float | None = None
     llm_timeout_s: float = 45
     llm_max_retries: int = 2
+
+    @field_validator("anthropic_temperature", "openai_temperature", mode="before")
+    @classmethod
+    def _blank_temperature_is_none(cls, v):
+        return None if v in ("", None) else v
 
     @field_validator("openai_model")
     @classmethod

@@ -23,6 +23,7 @@ class LLMResult:
     tokens_out: int
     latency_ms: int
     provider: str
+    model: str = ""
 
 
 class LLMProvider(Protocol):
@@ -70,3 +71,12 @@ def classify_http(exc: Any) -> LLMError:
     if status == 429 or (status is not None and status >= 500):
         return LLMError(f"{name} {status}: {exc}", True, f"http_{status}")
     return LLMError(f"{name} {status}: {exc}", False, f"http_{status}")
+
+
+def rejects_temperature(exc: Any) -> bool:
+    """True if the API said the `temperature` parameter is not accepted for this model
+    (HTTP 400 / TypeError from the SDK mentioning temperature)."""
+    msg = str(exc).lower()
+    return "temperature" in msg and (
+        getattr(exc, "status_code", None) == 400 or isinstance(exc, TypeError)
+        or "unsupported" in msg or "does not support" in msg or "unexpected keyword" in msg)

@@ -50,7 +50,7 @@ Validation: every LLM output parsed with the model. Numbers in `ranking`/`eviden
 Each tool returns data + `sources` + `data_coverage`, which flows into `evidence`.
 
 ## Deterministic scoring (decided: fixed thresholds, NOT min-max)
-Every component is converted to 0–100 with a **fixed linear anchor**: `score = clamp(value / full_scale, 0, 1) * 100`, where `full_scale` is a documented constant (e.g. 30 snow days/yr = 100). Scores therefore never depend on which hubs exist. FEMA NRI `*_RISKS` fields are already 0–100 national percentiles and are used as-is. All anchors and weights live in `scoring/config.py` (the single place to tune). Hazard score = weighted sum of its components.
+Every component is converted to 0–100 with a **fixed linear anchor**: `score = clamp(value / full_scale, 0, 1) * 100`, where `full_scale` is a documented constant (e.g. 30 snow days/yr = 100). Scores therefore never depend on which hubs exist. FEMA NRI components use the annualized **frequency** fields (`*_AFREQ`, events per year) with fixed anchors at the ~95th national county percentile (see `docs/scoring-decisions.md`). All anchors and weights live in `scoring/config.py` (the single place to tune). Hazard score = weighted sum of its components.
 
 Two score families:
 

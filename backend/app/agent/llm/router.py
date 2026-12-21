@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Awaitable, Callable
 
 from pydantic import BaseModel
 
 from app.agent.llm.base import LLMError, LLMProvider, LLMResult
+from app.observability.logging import get_logger
 
-log = logging.getLogger(__name__)
+log = get_logger("llm")
 AttemptLogger = Callable[[dict], None]
 
 
@@ -17,17 +17,33 @@ class LLMUnavailable(Exception):
     """All providers/attempts failed."""
 
 
+def label(p: LLMProvider) -> str:
+    """"provider:model" (just "provider" for providers without a model attribute)."""
+    model = getattr(p, "model", "")
+    return f"{p.name}:{model}" if model else p.name
+
+
 class LLMRouter:
-    def __init__(self, primary: LLMProvider, fallback: LLMProvider | None = None, *,
-                 max_retries: int = 2, timeout: float = 45, backoff_s: float = 0.5,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
-        self.primary, self.fallback = primary, fallback
+    """Tries each provider in order (e.g. Claude -> cheaper Claude -> OpenAI); each gets
+    `max_retries` attempts for retryable errors, non-retryable errors skip to the next."""
+
+    def __init__(self, *providers: LLMProvider, max_retries: int = 2, timeout: float = 45,
+                 backoff_s: float = 0.5, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
+        self.providers = [p for p in providers if p is not None]
         self.max_retries, self.timeout, self.backoff_s, self.sleep = max_retries, timeout, backoff_s, sleep
+
+    @property
+    def primary(self) -> LLMProvider:
+        return self.providers[0]
+
+    @property
+    def fallback(self) -> LLMProvider | None:
+        return self.providers[1] if len(self.providers) > 1 else None
 
     async def complete(self, messages: list[dict], response_model: type[BaseModel], *,
                        tools=None, on_attempt: AttemptLogger | None = None) -> LLMResult:
         errors: list[str] = []
-        for provider in [p for p in (self.primary, self.fallback) if p is not None]:
+        for depth, provider in enumerate(self.providers):
             msgs = list(messages)
             for attempt in range(self.max_retries):
                 try:
@@ -36,8 +52,11 @@ class LLMRouter:
                 except LLMError as e:
                     errors.append(f"{provider.name}: {e}")
                     if on_attempt:
-                        on_attempt({"provider": provider.name, "attempt": attempt + 1,
-                                    "error": str(e), "kind": e.kind})
+                        on_attempt({"provider": provider.name, "model": getattr(provider, "model", ""),
+                                    "attempt": attempt + 1, "error": str(e), "kind": e.kind})
+                    log.warning("llm_attempt_failed", provider=provider.name,
+                                model=getattr(provider, "model", ""), attempt=attempt + 1,
+                                kind=e.kind, error=str(e)[:200])
                     if not e.retryable:
                         break
                     if e.kind == "invalid_output":  # feed the validation error back
@@ -49,34 +68,51 @@ class LLMRouter:
                         await self.sleep(self.backoff_s * (2 ** attempt))
                     continue
                 if on_attempt:
-                    on_attempt({"provider": provider.name, "attempt": attempt + 1,
-                                "latency_ms": res.latency_ms, "tokens_in": res.tokens_in,
-                                "tokens_out": res.tokens_out})
+                    on_attempt({"provider": provider.name, "model": getattr(provider, "model", ""),
+                                "attempt": attempt + 1, "latency_ms": res.latency_ms,
+                                "tokens_in": res.tokens_in, "tokens_out": res.tokens_out})
+                log.info("llm_answered", provider=provider.name, model=getattr(provider, "model", ""),
+                         attempt=attempt + 1, chain_position=depth + 1, chain_length=len(self.providers),
+                         used_fallback=depth > 0, latency_ms=res.latency_ms)
                 return res
         raise LLMUnavailable("; ".join(errors) or "no LLM provider configured")
 
 
 def build_router(settings) -> LLMRouter | None:
-    """Primary/fallback from env. One key missing -> no fallback, warn. None if neither."""
+    """Chain from env: LLM_PRIMARY then LLM_FALLBACK, in that order. The anthropic entry expands
+    to its main model then the cheaper ANTHROPIC_FALLBACK_MODEL (e.g. Haiku), so the default
+    chain is Claude -> cheaper Claude -> OpenAI. Providers without a key are skipped (warned)."""
     from app.agent.llm.anthropic import AnthropicProvider
     from app.agent.llm.openai import OpenAIProvider
 
+    def anthropic_models() -> list[AnthropicProvider]:
+        models = [settings.anthropic_model]
+        cheap = (settings.anthropic_fallback_model or "").strip()
+        if cheap and cheap != settings.anthropic_model:
+            models.append(cheap)
+        return [AnthropicProvider(settings.anthropic_api_key, m, temperature=settings.anthropic_temperature)
+                for m in models]
+
     makers = {
-        "anthropic": (settings.anthropic_api_key,
-                      lambda: AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model)),
+        "anthropic": (settings.anthropic_api_key, anthropic_models),
         "openai": (settings.openai_api_key,
-                   lambda: OpenAIProvider(settings.openai_api_key, settings.openai_model)),
+                   lambda: [OpenAIProvider(settings.openai_api_key, settings.openai_model,
+                                           temperature=settings.openai_temperature)]),
     }
-    chosen = []
+    chain: list = []
+    seen: set[str] = set()
     for name in (settings.llm_primary, settings.llm_fallback):
         key, make = makers.get(name, ("", None))
-        if make and key and name not in [c.name for c in chosen]:
-            chosen.append(make())
-        elif not key:
-            log.warning("No API key for LLM provider %r; it is disabled", name)
-    if not chosen:
+        if make is None or name in seen:
+            continue
+        seen.add(name)
+        if key:
+            chain += make()
+        else:
+            log.warning("llm_provider_disabled", provider=name, reason="no API key")
+    if not chain:
         return None
-    if len(chosen) == 1:
-        log.warning("Running without LLM fallback (only %s configured)", chosen[0].name)
-    return LLMRouter(chosen[0], chosen[1] if len(chosen) > 1 else None,
-                     max_retries=settings.llm_max_retries, timeout=settings.llm_timeout_s)
+    if len({p.name for p in chain}) == 1:
+        log.warning("llm_no_cross_provider_fallback", only=chain[0].name)
+    log.info("llm_chain", chain=[label(p) for p in chain])
+    return LLMRouter(*chain, max_retries=settings.llm_max_retries, timeout=settings.llm_timeout_s)
