@@ -26,6 +26,7 @@ ANSWER_PROMPT = GUARDRAILS + "\n\nStep 2: write the final AgentResponse using ON
     "below. Put ranked hubs in `ranking` (hub slug, hazard, score, band copied from tool results). " \
     "Leave `evidence` empty (the system fills it). If a tool failed, say so in limitations. " \
     "Set confidence to reflect data_coverage (missing->low, stale->medium). " \
+    "For statistics, state the metric definition (thresholds) and the calendar year as an assumption. " \
     "Add 2-3 follow_ups."
 
 

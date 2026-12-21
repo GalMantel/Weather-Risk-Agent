@@ -48,6 +48,32 @@ def schema_instruction(model: type[BaseModel]) -> str:
             + json.dumps(model.model_json_schema()))
 
 
+_STRICT_DROP = {"default", "title", "discriminator", "minimum", "maximum", "minLength", "maxLength",
+                "minItems", "maxItems", "format", "pattern"}
+
+
+def strict_schema(model: type[BaseModel]) -> dict:
+    """JSON Schema for OpenAI strict structured outputs: every object closed
+    (additionalProperties false, all properties required), oneOf -> anyOf, unsupported keywords
+    dropped. Dropped constraints are still enforced afterwards by Pydantic validation."""
+    def walk(node):
+        if isinstance(node, list):
+            return [walk(x) for x in node]
+        if not isinstance(node, dict):
+            return node
+        out = {}
+        for k, v in node.items():
+            if k in _STRICT_DROP:
+                continue
+            out["anyOf" if k == "oneOf" else k] = walk(v) if k not in ("properties", "$defs") else \
+                {pk: walk(pv) for pk, pv in v.items()}
+        if out.get("type") == "object" or "properties" in out:
+            out["additionalProperties"] = False
+            out["required"] = list(out.get("properties", {}))
+        return out
+    return walk(model.model_json_schema())
+
+
 def split_system(messages: list[dict]) -> tuple[str, list[dict]]:
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
     return system, [m for m in messages if m["role"] != "system"]
