@@ -206,3 +206,128 @@ async def test_temperature_dropped_and_retried_when_model_rejects_it():
     assert r.model == "gpt-5.1" and calls == [True, False] and p.temperature is None
     await p.complete([{"role": "user", "content": "q"}], S.AgentPlan)
     assert calls == [True, False, False]                          # not sent again
+
+
+# --- provider-level schema enforcement ------------------------------------------------------------
+
+async def test_anthropic_forces_tool_use_with_schema():
+    import json
+    from types import SimpleNamespace as NS
+
+    from app.agent.llm.anthropic import TOOL_NAME, AnthropicProvider
+
+    seen = {}
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            async def create(**kw):
+                seen.update(kw)
+                block = NS(type="tool_use", input={"intent": "rank", "tool_calls": [
+                    {"name": "rank_hubs", "args": {"hazard": "winter"}}]})
+                return NS(content=[block], usage=NS(input_tokens=1, output_tokens=1))
+
+    r = await AnthropicProvider("k", "m", client=Client).complete(
+        [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}], S.AgentPlan)
+    assert seen["tool_choice"] == {"type": "tool", "name": TOOL_NAME}
+    assert seen["tools"][0]["input_schema"] == S.AgentPlan.model_json_schema()
+    assert r.parsed.tool_calls[0].args.hazard == "winter"
+    assert json.loads(r.raw_text)["intent"] == "rank"
+
+
+async def test_anthropic_drops_forced_tool_choice_when_rejected():
+    from types import SimpleNamespace as NS
+
+    from app.agent.llm.anthropic import AnthropicProvider
+
+    class Reject(Exception):
+        status_code = 400
+
+    calls = []
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            async def create(**kw):
+                calls.append(dict(kw))
+                if "temperature" in kw:
+                    raise Reject("400 temperature is not supported for this model")
+                if kw["tool_choice"]["type"] == "tool":
+                    raise Reject('400 tool_choice: type "tool" and "any" are not supported')
+                block = NS(type="tool_use", input={"intent": "rank", "tool_calls": [
+                    {"name": "rank_hubs", "args": {"hazard": "winter"}}]})
+                return NS(content=[block], usage=NS(input_tokens=1, output_tokens=1))
+
+    p = AnthropicProvider("k", "m", client=Client, temperature=0.2)
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}]
+    r = await p.complete(msgs, S.AgentPlan)
+    assert r.parsed.tool_calls[0].args.hazard == "winter"
+    assert len(calls) == 3 and calls[-1]["tool_choice"] == {"type": "auto"}
+    assert "respond" in calls[-1]["system"] and "temperature" not in calls[-1]
+    await p.complete(msgs, S.AgentPlan)
+    assert len(calls) == 4 and calls[-1]["tool_choice"] == {"type": "auto"}   # learned, no failed call
+
+
+async def test_anthropic_tool_input_failing_schema_is_invalid_output():
+    from types import SimpleNamespace as NS
+
+    from app.agent.llm.anthropic import AnthropicProvider
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            async def create(**kw):
+                block = NS(type="tool_use", input={"intent": "rank", "tool_calls": [
+                    {"name": "rank_hubs", "args": {"top_n": 99}}]})
+                return NS(content=[block], usage=NS(input_tokens=1, output_tokens=1))
+
+    with pytest.raises(LLMError) as e:
+        await AnthropicProvider("k", "m", client=Client).complete([], S.AgentPlan)
+    assert e.value.kind == "invalid_output"
+
+
+async def test_openai_sends_strict_json_schema_and_falls_back_if_rejected():
+    import json
+    from types import SimpleNamespace as NS
+
+    from app.agent.llm.openai import OpenAIProvider
+
+    formats = []
+
+    class Reject(Exception):
+        status_code = 400
+
+    class Client:
+        class chat:  # noqa: N801
+            class completions:  # noqa: N801
+                @staticmethod
+                async def create(**kw):
+                    formats.append(kw["response_format"]["type"])
+                    if kw["response_format"]["type"] == "json_schema":
+                        assert kw["response_format"]["json_schema"]["strict"] is True
+                        raise Reject("Invalid schema for response_format 'AgentPlan'")
+                    return NS(choices=[NS(message=NS(content=json.dumps({"intent": "rank"})))],
+                              usage=NS(prompt_tokens=1, completion_tokens=1))
+
+    p = OpenAIProvider("k", "gpt-4o", client=Client)
+    assert (await p.complete([], S.AgentPlan)).parsed.intent == "rank"
+    await p.complete([], S.AgentPlan)
+    assert formats == ["json_schema", "json_object", "json_object"]
+
+
+def test_strict_schema_is_closed_and_has_no_unsupported_keywords():
+    from app.agent.llm.base import strict_schema
+
+    def walk(n):
+        if isinstance(n, dict):
+            if "properties" in n:
+                assert n["additionalProperties"] is False and set(n["required"]) == set(n["properties"])
+            assert not {"oneOf", "discriminator", "default"} & set(n)
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+
+    for m in (S.AgentPlan, S.AgentResponse):
+        walk(strict_schema(m))

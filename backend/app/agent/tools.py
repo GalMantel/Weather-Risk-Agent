@@ -134,6 +134,21 @@ def stat_value(metric: str, daily: dict) -> tuple[float, str]:
     return round(v, 2), unit
 
 
+def _definitions() -> dict[str, str]:
+    from app.scoring import config as C
+    return {
+        "snow_day_pct": f"share of days with snowfall >= {C.SNOW_DAY_CM:g} cm",
+        "snow_days": f"days with snowfall >= {C.SNOW_DAY_CM:g} cm",
+        "heavy_snow_days": f"days with snowfall >= {C.HEAVY_SNOW_CM:g} cm",
+        "hot_days": f"days with max temperature > {C.HEAT_THRESHOLD_C:g} C",
+        "heavy_rain_days": f"days with precipitation >= {C.HEAVY_RAIN_MM:g} mm",
+        "cold_days": f"days with min temperature < {C.COLD_THRESHOLD_C:g} C",
+        "max_1day_precip_mm": "largest single-day precipitation",
+        "avg_tmax_c": "mean daily maximum temperature",
+        "total_precip_mm": "total precipitation",
+    }
+
+
 async def get_climate_stats(ctx: ScoreContext, a: S.GetClimateStatsArgs) -> S.ToolResult:
     hub = resolve_hub(ctx, a.hub)
     year = a.year or ctx.today().year - 1
@@ -143,11 +158,13 @@ async def get_climate_stats(ctx: ScoreContext, a: S.GetClimateStatsArgs) -> S.To
                                                  f"{year}-01-01", f"{year}-12-31")
     value, unit = stat_value(a.metric, daily)
     cov = {"missing": [], "stale": ["open-meteo-archive"] if meta["stale"] else [], "proxies": []}
-    data = {"hub": hub.slug, "metric": a.metric, "year": year, "value": value, "unit": unit}
+    definition = _definitions()[a.metric]
+    data = {"hub": hub.slug, "metric": a.metric, "year": year, "value": value, "unit": unit,
+            "definition": definition, "days_in_sample": len(daily.get("time") or [])}
     return S.ToolResult(tool="get_climate_stats", data=data, sources=["Open-Meteo archive"],
                         data_coverage=cov,
-                        evidence=[S.Evidence(source="Open-Meteo archive", metric=f"{a.metric} ({hub.slug})",
-                                             value=f"{value} {unit}", period=str(year))])
+                        evidence=[S.Evidence(source="Open-Meteo archive", metric=f"{a.metric} ({hub.slug}): {definition}",
+                                             value=f"{value} {unit}", period=f"calendar year {year}")])
 
 
 async def explain_score(ctx: ScoreContext, a: S.ExplainScoreArgs) -> S.ToolResult:

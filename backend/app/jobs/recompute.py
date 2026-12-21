@@ -1,8 +1,9 @@
 """Recompute current-risk scores for all hubs, store them, and raise alerts on change."""
 from __future__ import annotations
 
+from app.db.models import utcnow
 from app.db.repositories import AlertRepo, HubRepo, ScoreRepo
-from app.jobs.alerting import deliver, should_alert
+from app.jobs.alerting import deliver, in_cooldown, should_alert
 from app.observability.logging import get_logger
 from app.observability.recorder import JobTrace
 from app.scoring import service
@@ -18,7 +19,8 @@ async def recompute_all(ctx: ScoreContext) -> dict:
     s, settings = ctx.session, ctx.settings
     trace = JobTrace(s)
     scores, alerts_repo = ScoreRepo(s), AlertRepo(s)
-    summary = {"trace_id": trace.trace_id, "hubs": 0, "skipped": [], "alerts": 0, "delivered": 0}
+    summary = {"trace_id": trace.trace_id, "hubs": 0, "skipped": [], "alerts": 0, "delivered": 0,
+               "suppressed": 0}
     try:
         for hub in HubRepo(s).list():
             summary["hubs"] += 1
@@ -37,9 +39,14 @@ async def recompute_all(ctx: ScoreContext) -> dict:
                     p = prev.get(hazard)
                     if should_alert(p.score if p else None, p.band if p else None, r["score"],
                                     r["band"], settings.alert_threshold):
+                        if in_cooldown(alerts_repo.latest_for(hub.id, hazard), utcnow(),
+                                       settings.alert_cooldown_h):
+                            summary["suppressed"] += 1
+                            continue
                         a = alerts_repo.add(hub.id, hazard, p.score if p else None, r["score"])
                         summary["alerts"] += 1
-                        if await deliver(ctx.http, alerts_repo, a, settings.alert_webhook_url, hub.slug):
+                        if await deliver(ctx.http, alerts_repo, a, settings.alert_webhook_url, hub.slug,
+                                         settings.webhook_secret):
                             summary["delivered"] += 1
                 out["alerts"] = summary["alerts"]
     finally:

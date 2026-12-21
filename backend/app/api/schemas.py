@@ -41,6 +41,7 @@ class SessionOut(BaseModel):
     id: str
     title: str
     created_at: datetime
+    username: str | None = None
 
 
 class MessageOut(BaseModel):
@@ -106,6 +107,7 @@ class RecomputeOut(BaseModel):
     hubs: int = 0
     alerts: int = 0
     delivered: int = 0
+    suppressed: int = 0
     skipped: list[str] = []
 
 

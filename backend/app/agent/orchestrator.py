@@ -73,7 +73,7 @@ def tool_context(calls: list[S.ToolCall], results: list[S.ToolResult]) -> list[d
                 summary += " components=" + json.dumps(r.scores[0].components, default=str)
         else:
             summary = json.dumps(r.data, default=str)
-        out.append({"tool": r.tool, "args": call.args, "summary": summary[:CONTEXT_CHARS]})
+        out.append({"tool": r.tool, "args": call.args.model_dump(), "summary": summary[:CONTEXT_CHARS]})
     return out
 
 
@@ -139,7 +139,7 @@ async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRo
 
         async def timed(call: S.ToolCall) -> tuple[S.ToolResult, int]:
             ts = time.perf_counter()
-            r = await execute_tool(ctx, call.name, call.args)
+            r = await execute_tool(ctx, call.name, call.args.model_dump())
             return r, int((time.perf_counter() - ts) * 1000)
 
         # Tools are independent: run concurrently. DB access is synchronous (never yields),
@@ -148,7 +148,7 @@ async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRo
         results: list[S.ToolResult] = []
         for call, (r, ms) in zip(calls, timed_results):  # trace written in plan order
             results.append(r)
-            traces.add_step(trace_id, "tool" if r.ok else "error", call.name, input=call.args,
+            traces.add_step(trace_id, "tool" if r.ok else "error", call.name, input=call.args.model_dump(),
                             output=r.model_dump(mode="json"), latency_ms=ms, error=r.error)
 
         payload = json.dumps({"plan_intent": plan.intent,

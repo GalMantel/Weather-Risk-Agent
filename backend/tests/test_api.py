@@ -34,11 +34,26 @@ def fake_agent(fail=False):
     return _run
 
 
-def make_client(llm=StubLLM(), fail=False, **settings):
+def make_client(llm=StubLLM(), fail=False, login: str | None = "analyst", **settings):
+    """TestClient; logged in as `login` ("analyst" | "admin" | None for anonymous)."""
     settings.setdefault("webhook_secret", "s3cret")
     app = create_app(Settings(database_url="sqlite://", **settings), engine=make_engine("sqlite://"),
                      llm=llm, run_agent_fn=fake_agent(fail), scheduler=False)
-    return TestClient(app)
+    return LoggedInClient(app, login)
+
+
+class LoggedInClient(TestClient):
+    def __init__(self, app, login: str | None):
+        super().__init__(app)
+        self._login = login
+
+    def __enter__(self):
+        c = super().__enter__()
+        if self._login:
+            pw = {"analyst": "analyst123", "admin": "admin123"}[self._login]
+            r = self.post("/api/auth/login", json={"username": self._login, "password": pw})
+            self.headers["Authorization"] = f"Bearer {r.json()['token']}"
+        return c
 
 
 def test_chat_shape_and_trace_header():
@@ -96,3 +111,22 @@ def test_webhook_requires_secret():
     with make_client() as c:
         assert c.post("/api/webhooks/recompute").status_code == 401
         assert c.post("/api/webhooks/recompute", headers={"X-Webhook-Secret": "bad"}).status_code == 401
+
+
+def test_chat_is_rate_limited_per_user():
+    with make_client(chat_rate_limit_per_min=2) as c:
+        codes = [c.post("/api/chat", json={"message": "hi"}).status_code for _ in range(3)]
+        assert codes == [200, 200, 429]
+    with make_client(chat_rate_limit_per_min=0) as c:   # off
+        assert all(c.post("/api/chat", json={"message": "hi"}).status_code == 200 for _ in range(3))
+
+
+def test_prod_refuses_default_secrets_and_dev_allows():
+    with pytest.raises(RuntimeError, match="auth_secret"):
+        with make_client(app_env="prod"):
+            pass
+    with make_client(login=None, app_env="prod", auth_secret="x" * 32, webhook_secret="y" * 32,
+                     demo_user_password="a-strong-one", admin_password="another-strong-one"):
+        pass
+    with make_client(app_env="dev"):
+        pass

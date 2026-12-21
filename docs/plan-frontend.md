@@ -2,11 +2,12 @@
 
 ## Goal and scope
 A chat interface where analysts ask questions, see structured answers, and inspect the agent's reasoning and data sources. A small hub dashboard shows scores and alerts.
-**Out:** auth, mobile polish, i18n, heavy charting, offline mode.
+**Out:** i18n, offline mode, real user management.
+**Added later:** demo login (analyst/admin roles), Risk Map page, admin Dashboard / FinOps / Evals pages, light+dark themes (Tailwind v4, Recharts, d3-geo).
 
 ## Components / files (`frontend/src`)
 - `api/client.ts` — typed fetch wrapper; `api/types.ts` — types generated from backend OpenAPI.
-- `pages/ChatPage.tsx`, `pages/HubsPage.tsx`.
+- `pages/ChatPage.tsx`, `pages/RiskMapPage.tsx`, `pages/LoginPage.tsx`, `pages/admin/{Dashboard,FinOps,Evals}Page.tsx`.
 - `components/`: `MessageList`, `MessageBubble`, `AnswerCard` (answer text, ranking table, confidence badge, assumptions & limitations), `ReasoningPanel` (collapsible: steps, tool inputs/outputs, provider, latency, tokens, sources), `SessionSidebar`, `SuggestedQuestions`, `ChatInput`, `ScoreHistoryChart`, `AlertsList`, `VoiceButton` (last).
 - `hooks/useChat.ts` (session state, streaming), `hooks/useSessions.ts`.
 - `Dockerfile` (build + nginx serving, proxy `/api` to backend), `vite.config.ts` dev proxy.

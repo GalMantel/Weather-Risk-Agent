@@ -71,6 +71,8 @@ async def test_current_risk_uses_alerts(ctx):
 async def test_climate_stats_and_history(ctx):
     r = await execute_tool(ctx, "get_climate_stats", {"hub": "denver", "metric": "snow_day_pct"})
     assert r.ok and r.data["year"] == 2025 and r.data["value"] == 100.0
+    assert ">= 1 cm" in r.data["definition"] and "calendar year 2025" in r.evidence[0].period
+    assert ">= 1 cm" in r.evidence[0].metric
     await execute_tool(ctx, "get_risk_score", {"hub": "denver", "hazard": "winter"})
     h = await execute_tool(ctx, "get_score_history", {"hub": "denver", "hazard": "winter", "days": 7})
     assert len(h.data["series"]["exposure"]) == 1
@@ -98,7 +100,7 @@ def test_reconcile_overrides_numbers_and_drops_unbacked():
 
 async def test_orchestrator_end_to_end_with_followup(ctx):
     plan = S.AgentPlan(intent="rank", hazards=["winter"], tool_calls=[
-        S.ToolCall(name="rank_hubs", args={"hazard": "winter", "region": "Midwest", "top_n": 2})])
+        S.make_tool_call("rank_hubs", {"hazard": "winter", "region": "Midwest", "top_n": 2})])
     ans = S.AgentResponse(intent="rank", answer="Chicago leads.", confidence="high",
                           ranking=[S.RankedHub(hub="chicago", hazard="winter", score=1, band="Low")])
     p = FakeProvider("fake", [plan, ans, S.AgentPlan(intent="clarify"),
@@ -116,8 +118,8 @@ async def test_orchestrator_end_to_end_with_followup(ctx):
 
 async def test_tool_results_carried_into_followup(ctx):
     plan = S.AgentPlan(intent="rank", tool_calls=[
-        S.ToolCall(name="rank_hubs", args={"hazard": "winter", "region": "Midwest", "top_n": 2}),
-        S.ToolCall(name="get_risk_score", args={"hub": "chicago", "hazard": "winter"})])
+        S.make_tool_call("rank_hubs", {"hazard": "winter", "region": "Midwest", "top_n": 2}),
+        S.make_tool_call("get_risk_score", {"hub": "chicago", "hazard": "winter"})])
     p = FakeProvider("fake", [plan, S.AgentResponse(intent="rank", answer="Chicago leads."),
                               S.AgentPlan(intent="explain"), S.AgentResponse(intent="explain", answer="ok")])
     router = LLMRouter(p, sleep=no_sleep)
