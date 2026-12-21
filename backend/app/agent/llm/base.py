@@ -99,6 +99,13 @@ def classify_http(exc: Any) -> LLMError:
     return LLMError(f"{name} {status}: {exc}", False, f"http_{status}")
 
 
+def rejects_forced_tool_choice(exc: Any) -> bool:
+    """True if the API said a forced tool_choice ("tool"/"any") is not supported for this model."""
+    msg = str(exc).lower()
+    return "tool_choice" in msg and (
+        getattr(exc, "status_code", None) == 400 or "not supported" in msg or "unsupported" in msg)
+
+
 def rejects_temperature(exc: Any) -> bool:
     """True if the API said the `temperature` parameter is not accepted for this model
     (HTTP 400 / TypeError from the SDK mentioning temperature)."""

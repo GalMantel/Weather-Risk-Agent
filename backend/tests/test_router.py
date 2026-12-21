@@ -235,6 +235,39 @@ async def test_anthropic_forces_tool_use_with_schema():
     assert json.loads(r.raw_text)["intent"] == "rank"
 
 
+async def test_anthropic_drops_forced_tool_choice_when_rejected():
+    from types import SimpleNamespace as NS
+
+    from app.agent.llm.anthropic import AnthropicProvider
+
+    class Reject(Exception):
+        status_code = 400
+
+    calls = []
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            async def create(**kw):
+                calls.append(dict(kw))
+                if "temperature" in kw:
+                    raise Reject("400 temperature is not supported for this model")
+                if kw["tool_choice"]["type"] == "tool":
+                    raise Reject('400 tool_choice: type "tool" and "any" are not supported')
+                block = NS(type="tool_use", input={"intent": "rank", "tool_calls": [
+                    {"name": "rank_hubs", "args": {"hazard": "winter"}}]})
+                return NS(content=[block], usage=NS(input_tokens=1, output_tokens=1))
+
+    p = AnthropicProvider("k", "m", client=Client, temperature=0.2)
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}]
+    r = await p.complete(msgs, S.AgentPlan)
+    assert r.parsed.tool_calls[0].args.hazard == "winter"
+    assert len(calls) == 3 and calls[-1]["tool_choice"] == {"type": "auto"}
+    assert "respond" in calls[-1]["system"] and "temperature" not in calls[-1]
+    await p.complete(msgs, S.AgentPlan)
+    assert len(calls) == 4 and calls[-1]["tool_choice"] == {"type": "auto"}   # learned, no failed call
+
+
 async def test_anthropic_tool_input_failing_schema_is_invalid_output():
     from types import SimpleNamespace as NS
 
