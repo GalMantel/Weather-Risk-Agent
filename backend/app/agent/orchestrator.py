@@ -1,6 +1,7 @@
 """Agent loop: load history -> plan -> tool calls -> final structured answer -> persist."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -15,6 +16,8 @@ from app.scoring.service import ScoreContext
 
 HISTORY_N = 10
 MAX_TOOL_CALLS = 8
+CONTEXT_TURNS = 2     # recent assistant turns whose tool results are replayed
+CONTEXT_CHARS = 700   # cap per tool summary
 CONF_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 
@@ -57,9 +60,40 @@ def reconcile(resp: S.AgentResponse, results: list[S.ToolResult]) -> S.AgentResp
     return resp
 
 
+def tool_context(calls: list[S.ToolCall], results: list[S.ToolResult]) -> list[dict]:
+    """Compact, durable record of what tools returned this turn (stored with the assistant
+    message so later turns can reuse it instead of re-deriving numbers from prose)."""
+    out = []
+    for call, r in zip(calls, results):
+        if not r.ok:
+            continue
+        if r.scores:
+            summary = "; ".join(f"{x.hub}/{x.hazard}/{x.kind}={x.score:.1f} ({x.band})" for x in r.scores)
+            if r.tool == "explain_score":
+                summary += " components=" + json.dumps(r.scores[0].components, default=str)
+        else:
+            summary = json.dumps(r.data, default=str)
+        out.append({"tool": r.tool, "args": call.args, "summary": summary[:CONTEXT_CHARS]})
+    return out
+
+
+def _with_tool_context(content: str, ctx_items: list[dict]) -> str:
+    lines = [f"- {c['tool']}({json.dumps(c['args'], default=str)}): {c['summary']}" for c in ctx_items]
+    return f"{content}\n\n[Tool results from this earlier turn; 'current' data may be outdated]\n" + "\n".join(lines)
+
+
 def _history_messages(session, session_id: str) -> list[dict]:
-    return [{"role": m.role, "content": m.content}
-            for m in MessageRepo(session).last_n(session_id, HISTORY_N)]
+    msgs = MessageRepo(session).last_n(session_id, HISTORY_N)
+    # Only the most recent assistant turns carry tool results, to bound prompt size.
+    carry = {m.id for m in [m for m in msgs if m.role == "assistant"][-CONTEXT_TURNS:]}
+    out = []
+    for m in msgs:
+        content = m.content
+        items = (m.structured_json or {}).get("tool_context") if m.id in carry else None
+        if items:
+            content = _with_tool_context(content, items)
+        out.append({"role": m.role, "content": content})
+    return out
 
 
 async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRouter | None,
@@ -101,14 +135,21 @@ async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRo
              {"role": "user", "content": message}], S.AgentPlan, on_attempt=log_attempt("plan"))
         plan: S.AgentPlan = plan_res.parsed  # type: ignore[assignment]
 
-        results: list[S.ToolResult] = []
-        for call in plan.tool_calls[:MAX_TOOL_CALLS]:
+        calls = plan.tool_calls[:MAX_TOOL_CALLS]
+
+        async def timed(call: S.ToolCall) -> tuple[S.ToolResult, int]:
             ts = time.perf_counter()
             r = await execute_tool(ctx, call.name, call.args)
+            return r, int((time.perf_counter() - ts) * 1000)
+
+        # Tools are independent: run concurrently. DB access is synchronous (never yields),
+        # so sharing the session across tasks is safe; only the HTTP awaits interleave.
+        timed_results = await asyncio.gather(*(timed(c) for c in calls))
+        results: list[S.ToolResult] = []
+        for call, (r, ms) in zip(calls, timed_results):  # trace written in plan order
             results.append(r)
             traces.add_step(trace_id, "tool" if r.ok else "error", call.name, input=call.args,
-                            output=r.model_dump(mode="json"),
-                            latency_ms=int((time.perf_counter() - ts) * 1000), error=r.error)
+                            output=r.model_dump(mode="json"), latency_ms=ms, error=r.error)
 
         payload = json.dumps({"plan_intent": plan.intent,
                               "tool_results": [r.model_dump(mode="json", exclude={"evidence"})
@@ -121,6 +162,7 @@ async def run_agent(session_id: str, message: str, ctx: ScoreContext, llm: LLMRo
     except LLMUnavailable as e:
         return fail(f"Sorry, I couldn't reach the AI service right now. ({e})")
 
-    MessageRepo(s).add(session_id, "assistant", resp.answer, resp.model_dump(), trace_id)
+    MessageRepo(s).add(session_id, "assistant", resp.answer,
+                       {**resp.model_dump(), "tool_context": tool_context(calls, results)}, trace_id)
     traces.finish(trace_id, int((time.perf_counter() - t0) * 1000), "ok")
     return AgentResult(resp, trace_id, providers[-1] if providers else None)

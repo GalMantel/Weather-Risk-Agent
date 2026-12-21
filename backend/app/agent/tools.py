@@ -1,6 +1,7 @@
 """Typed tool registry. Each tool returns data + sources + data_coverage (+ evidence)."""
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Awaitable, Callable
 
@@ -76,8 +77,7 @@ async def rank_hubs(ctx: ScoreContext, a: S.RankHubsArgs) -> S.ToolResult:
         raise ToolError(f"no hubs in region '{a.region}'")
     res: list[S.ScoreResult] = []
     covs, cov_hubs, sources = [], [], []
-    for h in hubs:
-        r = await get_scores(h, a.kind, ctx)
+    for h, r in zip(hubs, await asyncio.gather(*(get_scores(h, a.kind, ctx) for h in hubs))):
         res += _score_results(h, a.kind, r["scores"], [a.hazard])
         covs.append(r["scores"][a.hazard]["data_coverage"])
         cov_hubs.append(h.slug)
@@ -93,10 +93,9 @@ async def compare_hubs(ctx: ScoreContext, a: S.CompareHubsArgs) -> S.ToolResult:
     hazards = list(a.hazards) or ["composite"]
     res: list[S.ScoreResult] = []
     covs, cov_hubs, sources = [], [], []
-    for name in a.hubs:
-        hub = resolve_hub(ctx, name)
-        r = await get_scores(hub, "exposure", ctx)
-        res += _score_results(hub, "exposure", r["scores"], hazards)
+    hub_list = [resolve_hub(ctx, name) for name in a.hubs]
+    for hub, r in zip(hub_list, await asyncio.gather(*(get_scores(h, "exposure", ctx) for h in hub_list))):
+        res +=_score_results(hub, "exposure", r["scores"], hazards)
         covs += [r["scores"][hz]["data_coverage"] for hz in hazards]
         cov_hubs += [hub.slug] * len(hazards)
         sources = r["sources"]

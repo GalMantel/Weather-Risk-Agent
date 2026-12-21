@@ -114,6 +114,23 @@ async def test_orchestrator_end_to_end_with_followup(ctx):
     assert len(MessageRepo(ctx.session).all("s1")) == 4
 
 
+async def test_tool_results_carried_into_followup(ctx):
+    plan = S.AgentPlan(intent="rank", tool_calls=[
+        S.ToolCall(name="rank_hubs", args={"hazard": "winter", "region": "Midwest", "top_n": 2}),
+        S.ToolCall(name="get_risk_score", args={"hub": "chicago", "hazard": "winter"})])
+    p = FakeProvider("fake", [plan, S.AgentResponse(intent="rank", answer="Chicago leads."),
+                              S.AgentPlan(intent="explain"), S.AgentResponse(intent="explain", answer="ok")])
+    router = LLMRouter(p, sleep=no_sleep)
+    res = await run_agent("s4", "Which Midwest hub has the most winter risk?", ctx, router)
+    trace = TraceRepo(ctx.session).get(res.trace_id)
+    assert [s.name for s in trace.steps if s.type == "tool"] == ["rank_hubs", "get_risk_score"]  # plan order
+    stored = MessageRepo(ctx.session).all("s4")[-1].structured_json
+    assert [c["tool"] for c in stored["tool_context"]] == ["rank_hubs", "get_risk_score"]
+    await run_agent("s4", "why is that?", ctx, router)
+    prior = [m["content"] for m in p.calls[2] if m["role"] == "assistant"][0]
+    assert "Tool results from this earlier turn" in prior and "chicago/winter/exposure=" in prior
+
+
 async def test_orchestrator_no_llm_or_all_fail(ctx):
     r = await run_agent("s2", "hi", ctx, None)
     assert r.error and r.response.confidence == "low"

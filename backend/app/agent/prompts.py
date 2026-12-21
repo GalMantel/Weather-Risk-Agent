@@ -9,6 +9,9 @@ Rules:
   use intent "out_of_scope".
 - If the region/hub/hazard is ambiguous, use intent "clarify" and ask one question.
 - Resolve follow-ups ("and Chicago?") from the conversation history.
+- Earlier assistant turns may end with "[Tool results from this earlier turn ...]". For follow-ups that
+  only explain or restate those values you may use no tool_calls and quote them. Call tools again for
+  new hubs/hazards, new rankings, or any "current"/right-now question (that data may be outdated).
 - Always fill assumptions and limitations. Scores are 0-100 fixed-threshold indices, not probabilities.
 - Hazards: winter, hurricane, flood, heat, severe_storm (or composite).
 - 'exposure' = long-term (10-year history + FEMA NRI), use for ranking/comparison/investment.
