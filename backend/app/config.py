@@ -1,0 +1,47 @@
+"""Application settings, read from environment / .env. No secrets in code."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Repo-root .env (works when launched from backend/), then ./.env (e.g. in Docker).
+_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(_ROOT_ENV, ".env"), extra="ignore")
+
+    database_url: str = "sqlite:///./weather_risk.db"
+
+    llm_primary: str = "anthropic"
+    llm_fallback: str = "openai"
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    openai_model: str = "gpt-4o"
+    llm_timeout_s: float = 45
+    llm_max_retries: int = 2
+
+    @field_validator("openai_model")
+    @classmethod
+    def _openai_model_lowercase(cls, v: str) -> str:
+        # OpenAI model ids are case-sensitive and lowercase ("GPT-5.1" is a 404, "gpt-5.1" is not).
+        return v.strip().lower()
+
+    nws_user_agent: str = "weather-risk-agent (contact: set-me@example.com)"
+
+    alert_threshold: float = 5.0
+    alert_webhook_url: str = ""
+    webhook_secret: str = "change-me"
+    scheduler_enabled: bool = True
+    schedule_cron_hour_utc: int = 6
+    agent_deadline_s: float = 120
+
+    cors_origins: str = "http://localhost:5173"
+    log_level: str = "INFO"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
