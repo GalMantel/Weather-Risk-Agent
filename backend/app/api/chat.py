@@ -21,10 +21,13 @@ log = get_logger("chat")
 
 
 @router.post("/chat", response_model=ChatResponse,
-             responses={503: {"model": ErrorOut}, 504: {"model": ErrorOut}})
+             responses={429: {"model": ErrorOut}, 503: {"model": ErrorOut}, 504: {"model": ErrorOut}})
 async def chat(body: ChatRequest, request: Request, s: Session = Depends(get_db),
                user: User = Depends(current_user)):
     st = request.app.state
+    wait = st.rate_limiter.check(user.username)
+    if wait:
+        raise ApiError(429, "rate_limited", f"Too many questions. Try again in {int(wait) + 1}s.")
     trace_id = trace_id_of(request) or str(uuid.uuid4())
     session_id = str(body.session_id or uuid.uuid4())
     bind_session(session_id)

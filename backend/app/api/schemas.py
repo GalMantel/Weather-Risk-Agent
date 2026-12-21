@@ -107,6 +107,7 @@ class RecomputeOut(BaseModel):
     hubs: int = 0
     alerts: int = 0
     delivered: int = 0
+    suppressed: int = 0
     skipped: list[str] = []
 
 

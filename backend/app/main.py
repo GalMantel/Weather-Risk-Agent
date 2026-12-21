@@ -12,11 +12,13 @@ from app.agent.llm.router import build_router
 from app.agent.orchestrator import run_agent
 from app.api import admin, alerts, auth, chat, health, hubs, sessions, traces
 from app.api.errors import install_error_handlers
+from app.api.ratelimit import RateLimiter
 from app.config import Settings, get_settings
 from app.db.models import Base
 from app.db.seed import seed_hubs
 from app.evals.runner import mark_interrupted
 from app.db.session import ensure_sqlite_columns, make_engine, make_session_factory
+from app.jobs.prewarm import prewarm
 from app.jobs.scheduler import start_scheduler
 from app.observability.logging import configure_logging, get_logger
 from app.observability.middleware import TraceMiddleware
@@ -43,14 +45,18 @@ def create_app(settings: Settings | None = None, *, engine=None, llm="auto", run
         app.state.llm = build_router(settings) if llm == "auto" else llm
         if app.state.llm is None:
             log.warning("llm_unconfigured", detail="chat will return 503 until a key is set")
-        if settings.webhook_secret == "change-me":
-            log.warning("default_webhook_secret", detail="set WEBHOOK_SECRET")
-        if settings.auth_secret == "change-me-auth":
-            log.warning("default_auth_secret", detail="set AUTH_SECRET before sharing the demo")
+        weak = settings.insecure_defaults()
+        if weak and settings.app_env.lower() == "prod":
+            raise RuntimeError(f"APP_ENV=prod but these settings are still at demo defaults: {', '.join(weak)}")
+        for name in weak:
+            log.warning("default_setting", setting=name, detail="change before sharing the demo")
+        app.state.rate_limiter = RateLimiter(settings.chat_rate_limit_per_min)
         app.state.run_agent = run_agent_fn or run_agent
         app.state.recompute_lock = asyncio.Lock()
         app.state.eval_task = None
         mark_interrupted(app.state.session_factory)
+        app.state.prewarm_task = (asyncio.create_task(prewarm(app.state.session_factory, settings, app.state.http))
+                                  if settings.prewarm_on_start else None)
         want = settings.scheduler_enabled if scheduler is None else scheduler
         app.state.scheduler = start_scheduler(app) if want else None
         try:
@@ -58,6 +64,8 @@ def create_app(settings: Settings | None = None, *, engine=None, llm="auto", run
         finally:
             if app.state.scheduler:
                 app.state.scheduler.shutdown(wait=False)
+            if app.state.prewarm_task and not app.state.prewarm_task.done():
+                app.state.prewarm_task.cancel()
             if app.state.eval_task and not app.state.eval_task.done():
                 app.state.eval_task.cancel()
             await app.state.http.aclose()

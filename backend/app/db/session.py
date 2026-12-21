@@ -10,8 +10,16 @@ from sqlalchemy.pool import StaticPool
 from app.config import get_settings
 
 
+def normalize_url(url: str) -> str:
+    """Hosted Postgres gives `postgres://` or `postgresql://`; we use the psycopg 3 driver."""
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
 def make_engine(url: str | None = None) -> Engine:
-    url = url or get_settings().database_url
+    url = normalize_url(url or get_settings().database_url)
     if url.startswith("sqlite"):
         kwargs: dict = {"connect_args": {"check_same_thread": False}}
         if ":memory:" in url or url in ("sqlite://", "sqlite:///"):

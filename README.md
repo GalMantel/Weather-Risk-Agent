@@ -2,6 +2,13 @@
 
 Chat agent that helps logistics analysts see which of 12 fixed US hubs are most exposed to weather disruption (winter, hurricane, flood, heat, severe storm). Code computes all scores; the LLM picks tools and explains results. See `docs/plan-overview.md` for the design.
 
+## Deliverables
+
+- [x] Source code and run instructions (this file)
+- [x] Design/architecture document: [docs/design.md](docs/design.md)
+- [x] Deploy and demo runbook: [docs/deploy.md](docs/deploy.md) (`render.yaml` blueprint, `make prewarm`)
+- [ ] Full AI session log: export into [docs/session/](docs/session/README.md)
+
 ## Quick start (Docker)
 
 ```
@@ -35,12 +42,18 @@ The dev proxy targets `http://localhost:8000`; set `API_TARGET` to point it else
 
 ## Sign in
 
+The accounts below are **local-demo defaults only**. For any shared or deployed instance set `APP_ENV=prod` and change `AUTH_SECRET`, `WEBHOOK_SECRET`, `DEMO_USER_PASSWORD` and `ADMIN_PASSWORD`: the backend refuses to start in `prod` while any of them is still a default.
+
 | Account | Password | Access |
 |---|---|---|
 | `analyst` | `analyst123` | Risk Assistant (chat), Risk Map |
 | `admin` | `admin123` | everything above + Admin: Dashboard, FinOps, Evals |
 
 Accounts and passwords come from `DEMO_USER*` / `ADMIN_*` in `.env`; tokens are HMAC-signed with `AUTH_SECRET` (change it). Analysts see only their own conversations; admins see all.
+
+## Alerts
+
+A daily job (and `POST /api/webhooks/recompute` with header `X-Webhook-Secret`) recomputes the 7-day risk of every hub. An alert is created when a score moves by `ALERT_THRESHOLD` or changes band, at most once per `ALERT_COOLDOWN_H` hours per hub and hazard. If `ALERT_WEBHOOK_URL` is set it receives a JSON POST signed in `X-Signature` (`sha256=` + HMAC-SHA256 of the raw body, keyed with `WEBHOOK_SECRET`). `POST /api/chat` is limited to `CHAT_RATE_LIMIT_PER_MIN` questions per user (HTTP 429).
 
 ## Admin pages
 

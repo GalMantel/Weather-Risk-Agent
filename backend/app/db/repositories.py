@@ -344,6 +344,12 @@ class AlertRepo:
         self.s.commit()
         return self._dto(row)
 
+    def latest_for(self, hub_id: int, hazard: str) -> AlertDTO | None:
+        q = (select(m.Alert).where(m.Alert.hub_id == hub_id, m.Alert.hazard == hazard)
+             .order_by(m.Alert.id.desc()).limit(1))
+        r = self.s.scalars(q).first()
+        return self._dto(r) if r else None
+
     def recent(self, limit: int = 50) -> list[AlertDTO]:
         q = select(m.Alert).order_by(m.Alert.id.desc()).limit(limit)
         return [self._dto(r) for r in self.s.scalars(q)]

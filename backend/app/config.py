@@ -46,10 +46,21 @@ class Settings(BaseSettings):
         # OpenAI model ids are case-sensitive and lowercase ("GPT-5.1" is a 404, "gpt-5.1" is not).
         return v.strip().lower()
 
+    # "dev" (default) only warns about default secrets; "prod" refuses to start with them.
+    app_env: str = "dev"
+    # Per-user cap on POST /api/chat per minute (each call costs LLM tokens). 0 = off.
+    chat_rate_limit_per_min: int = 20
+
+    # Fetch the 10-year history for every hub in the background at startup, so the first
+    # analyst question is not a cold multi-minute download. Safe to leave on (it is cached).
+    prewarm_on_start: bool = False
+
     nws_user_agent: str = "weather-risk-agent (contact: set-me@example.com)"
 
     alert_threshold: float = 5.0
     alert_webhook_url: str = ""
+    # Minimum hours between alerts for the same hub+hazard (stops flapping at a band boundary).
+    alert_cooldown_h: float = 6.0
     webhook_secret: str = "change-me"
     scheduler_enabled: bool = True
     schedule_cron_hour_utc: int = 6
@@ -70,6 +81,12 @@ class Settings(BaseSettings):
     # Optional JSON override of the per-model price table:
     # {"claude-sonnet-5-5": [2.0, 10.0], ...}  ($ per 1M input, output tokens)
     model_pricing_json: str = ""
+
+    def insecure_defaults(self) -> list[str]:
+        """Names of settings still at their documented demo values."""
+        d = type(self).model_fields
+        return [n for n in ("auth_secret", "webhook_secret", "demo_user_password", "admin_password")
+                if getattr(self, n) == d[n].default]
 
 
 @lru_cache
