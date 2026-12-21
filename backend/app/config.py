@@ -58,6 +58,19 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     log_level: str = "INFO"
 
+    # --- Auth (POC: two demo accounts, HMAC-signed bearer tokens) ---
+    auth_secret: str = "change-me-auth"
+    auth_token_ttl_h: float = 12
+    demo_user: str = "analyst"
+    demo_user_password: str = "analyst123"
+    admin_user: str = "admin"
+    admin_password: str = "admin123"
+
+    # --- FinOps ---
+    # Optional JSON override of the per-model price table:
+    # {"claude-sonnet-5-5": [2.0, 10.0], ...}  ($ per 1M input, output tokens)
+    model_pricing_json: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

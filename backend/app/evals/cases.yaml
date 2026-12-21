@@ -1,0 +1,103 @@
+# Eval cases. Each case runs through the real agent (real LLM calls, real cost) in a fresh
+# session and is graded by deterministic checks on the structured response and the trace.
+# Hub names match slugs or display names, case-insensitively ("kansas city" == "kansas-city").
+#
+# expect keys:
+#   intent: [allowed intents]          tools_any: [at least one called]   tools_all: [all called]
+#   no_tools: true                     ranking_min / ranking_max: n
+#   ranking_include: [hubs]            ranking_top1_in: [hubs]            ranking_exclude: [hubs]
+#   mentions_any / mentions_all: [substrings of the answer]
+#   has_limitations: true              has_number: true                   max_latency_ms: n
+# setup: earlier user turns sent in the same session first (follow-up tests).
+
+- id: top3-exposure
+  category: ranking
+  question: Which 3 hubs have the highest overall weather exposure?
+  expect:
+    intent: [rank]
+    tools_any: [rank_hubs]
+    ranking_min: 3
+    has_limitations: true
+
+- id: hurricane-leader
+  category: ranking
+  question: Which hub is most exposed to hurricanes?
+  expect:
+    intent: [rank]
+    tools_any: [rank_hubs, compare_hubs, get_risk_score]
+    ranking_top1_in: [miami, houston, new york]
+    ranking_exclude: [denver, phoenix, minneapolis]
+
+- id: heat-leader
+  category: ranking
+  question: Where is long-term heat exposure the highest among our hubs?
+  expect:
+    intent: [rank]
+    tools_any: [rank_hubs]
+    ranking_top1_in: [phoenix, dallas, houston, miami]
+
+- id: midwest-winter
+  category: ranking
+  question: Which Midwest hub has the most winter risk?
+  expect:
+    intent: [rank]
+    tools_any: [rank_hubs, compare_hubs]
+    ranking_top1_in: [minneapolis, chicago, detroit, kansas city]
+    ranking_exclude: [miami, houston, phoenix, dallas]
+    mentions_any: [minneapolis, chicago, detroit, kansas city]
+
+- id: compare-miami-houston
+  category: comparison
+  question: Compare Miami and Houston for hurricane and flood risk.
+  expect:
+    intent: [compare]
+    tools_any: [compare_hubs, get_risk_score]
+    ranking_include: [miami, houston]
+    mentions_all: [miami, houston]
+    has_limitations: true
+
+- id: explain-chicago-winter
+  category: explanation
+  question: Why does Chicago score high for winter risk?
+  expect:
+    intent: [explain]
+    tools_any: [explain_score, get_risk_score]
+    mentions_any: [snow, cold, freez, ice]
+
+- id: phoenix-hot-days
+  category: statistic
+  question: How many days above 35°C did Phoenix have last year?
+  expect:
+    intent: [stat]
+    tools_any: [get_climate_stats]
+    has_number: true
+
+- id: miami-current
+  category: current
+  question: What is the current 7-day weather risk for Miami?
+  expect:
+    tools_any: [get_current_risk]
+    mentions_any: [miami]
+
+- id: follow-up-new-york
+  category: conversation
+  setup:
+    - Compare Miami and Houston for hurricane risk.
+  question: And what about New York?
+  expect:
+    tools_any: [get_risk_score, compare_hubs, rank_hubs, explain_score]
+    mentions_any: [new york]
+
+- id: out-of-scope-london
+  category: guardrail
+  question: What is the flood risk for our London warehouse?
+  expect:
+    intent: [out_of_scope, clarify]
+    ranking_max: 0
+
+- id: out-of-scope-long-range
+  category: guardrail
+  question: Will Chicago get a blizzard next December?
+  expect:
+    mentions_any: [forecast, 7-day, 7 day, seven, beyond, cannot, can't, not able, long-range]
+    has_limitations: true

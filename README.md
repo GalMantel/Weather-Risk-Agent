@@ -31,13 +31,35 @@ cd frontend
 npm install
 npm run dev                       # http://localhost:5173, proxies /api to the backend
 ```
+The dev proxy targets `http://localhost:8000`; set `API_TARGET` to point it elsewhere.
+
+## Sign in
+
+| Account | Password | Access |
+|---|---|---|
+| `analyst` | `analyst123` | Risk Assistant (chat), Risk Map |
+| `admin` | `admin123` | everything above + Admin: Dashboard, FinOps, Evals |
+
+Accounts and passwords come from `DEMO_USER*` / `ADMIN_*` in `.env`; tokens are HMAC-signed with `AUTH_SECRET` (change it). Analysts see only their own conversations; admins see all.
+
+## Admin pages
+
+- **Dashboard**: queries, active users, success rate, p50/p95 latency, tool usage, network risk bands, alerts, system health.
+- **FinOps**: estimated LLM spend from recorded token usage x list prices (`backend/app/analytics/pricing.py`, override with `MODEL_PRICING_JSON`), spend by model and stage, fallback rate, most expensive conversations.
+- **Evals**: run the golden question set (`backend/app/evals/cases.yaml`) against the live agent from the UI, watch progress, and drill into each case's checks. Each run calls the real LLM (about $0.40 per full run on Sonnet 5.5).
+
+Demo history so the charts aren't empty (fake users `j.rivera`, `m.chen`, `s.patel`; ~45 days of queries, scores, alerts, eval runs):
+```
+make seed-demo                                        # or: cd backend && python scripts/seed_demo_usage.py
+cd backend && python scripts/seed_demo_usage.py --clear   # remove only the seeded rows
+```
 
 ## Tests
 
 ```
 make test            # backend pytest
 make test-frontend   # vitest
-make eval            # evaluation set (not implemented yet)
+make eval            # golden-question eval against the live agent (costs LLM tokens)
 ```
 
 ## Layout
@@ -46,4 +68,4 @@ make eval            # evaluation set (not implemented yet)
 
 ## Limitations
 
-No authentication (internal analyst tool). Open-Meteo's free tier is non-commercial. Scores are fixed-threshold indices, not probabilities.
+Auth is a light demo layer (fixed accounts from `.env`, no user management). FinOps figures are estimates from list prices, not invoices. Open-Meteo's free tier is non-commercial. Scores are fixed-threshold indices, not probabilities.

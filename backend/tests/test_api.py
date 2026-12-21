@@ -34,11 +34,26 @@ def fake_agent(fail=False):
     return _run
 
 
-def make_client(llm=StubLLM(), fail=False, **settings):
+def make_client(llm=StubLLM(), fail=False, login: str | None = "analyst", **settings):
+    """TestClient; logged in as `login` ("analyst" | "admin" | None for anonymous)."""
     settings.setdefault("webhook_secret", "s3cret")
     app = create_app(Settings(database_url="sqlite://", **settings), engine=make_engine("sqlite://"),
                      llm=llm, run_agent_fn=fake_agent(fail), scheduler=False)
-    return TestClient(app)
+    return LoggedInClient(app, login)
+
+
+class LoggedInClient(TestClient):
+    def __init__(self, app, login: str | None):
+        super().__init__(app)
+        self._login = login
+
+    def __enter__(self):
+        c = super().__enter__()
+        if self._login:
+            pw = {"analyst": "analyst123", "admin": "admin123"}[self._login]
+            r = self.post("/api/auth/login", json={"username": self._login, "password": pw})
+            self.headers["Authorization"] = f"Bearer {r.json()['token']}"
+        return c
 
 
 def test_chat_shape_and_trace_header():

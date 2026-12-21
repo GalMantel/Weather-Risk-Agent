@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.api.errors import ApiError
+from app.auth import current_user
 from app.api.schemas import AlertOut, RecomputeOut
 from app.db.repositories import AlertRepo, HubRepo
 from app.jobs.scheduler import run_recompute
@@ -14,7 +15,7 @@ from app.jobs.scheduler import run_recompute
 router = APIRouter(prefix="/api", tags=["alerts"])
 
 
-@router.get("/alerts", response_model=list[AlertOut])
+@router.get("/alerts", response_model=list[AlertOut], dependencies=[Depends(current_user)])
 def alerts(limit: int = Query(50, ge=1, le=200), s: Session = Depends(get_db)):
     hubs = {h.id: h for h in HubRepo(s).list()}
     return [AlertOut(**vars(a), hub_slug=getattr(hubs.get(a.hub_id), "slug", None),

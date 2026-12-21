@@ -8,11 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.api.errors import ApiError
+from app.auth import current_user
 from app.api.schemas import HubOut, ScoreHazard, ScoreOut
 from app.db.models import utcnow
 from app.db.repositories import HubRepo, ScoreDTO, ScoreRepo
 
-router = APIRouter(prefix="/api/hubs", tags=["hubs"])
+router = APIRouter(prefix="/api/hubs", tags=["hubs"], dependencies=[Depends(current_user)])
 
 
 def score_out(d: ScoreDTO | None) -> ScoreOut | None:

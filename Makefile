@@ -5,7 +5,7 @@ else
 PY := backend/.venv/bin/python
 endif
 
-.PHONY: up down test test-frontend eval openapi
+.PHONY: up down test test-frontend eval openapi seed-demo
 
 up:
 	docker compose up --build
@@ -19,9 +19,14 @@ test:
 test-frontend:
 	cd frontend && npm test
 
-# Requires evals/run_evals.py (build order step 9 - not written yet).
+# Runs the eval set against the real LLM (costs money). Results also appear in Admin -> Evals.
 eval:
 	cd backend && ../$(PY) ../evals/run_evals.py
 
 openapi:
 	cd backend && ../$(PY) scripts/export_openapi.py
+
+# ~30 days of demo usage + eval history so the admin Dashboard / FinOps / Evals pages look full.
+# Remove it again with: cd backend && python scripts/seed_demo_usage.py --clear
+seed-demo:
+	cd backend && ../$(PY) scripts/seed_demo_usage.py

@@ -41,6 +41,7 @@ class SessionOut(BaseModel):
     id: str
     title: str
     created_at: datetime
+    username: str | None = None
 
 
 class MessageOut(BaseModel):

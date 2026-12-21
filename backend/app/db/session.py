@@ -35,3 +35,18 @@ def session_scope(factory: sessionmaker[Session]) -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def ensure_sqlite_columns(engine: Engine) -> None:
+    """Dev-only: SQLite DBs are built with create_all, which never adds columns to existing
+    tables. Add columns introduced after the DB was first created (Postgres uses alembic)."""
+    from sqlalchemy import inspect, text
+
+    added = {"sessions": [("username", "VARCHAR(64)")]}
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in added.items():
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

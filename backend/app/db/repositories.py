@@ -53,6 +53,7 @@ class SessionDTO:
     id: str
     title: str
     created_at: datetime
+    username: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,19 +156,27 @@ class SessionRepo:
     def __init__(self, s: Session):
         self.s = s
 
-    def create(self, title: str = "", session_id: str | None = None) -> SessionDTO:
-        row = m.ChatSession(id=session_id or str(uuid.uuid4()), title=title[:200])
+    @staticmethod
+    def _dto(r: m.ChatSession) -> SessionDTO:
+        return SessionDTO(r.id, r.title, _utc(r.created_at), r.username)
+
+    def create(self, title: str = "", session_id: str | None = None,
+               username: str | None = None) -> SessionDTO:
+        row = m.ChatSession(id=session_id or str(uuid.uuid4()), title=title[:200], username=username)
         self.s.add(row)
         self.s.commit()
-        return SessionDTO(row.id, row.title, row.created_at)
+        return self._dto(row)
 
     def get(self, session_id: str) -> SessionDTO | None:
         r = self.s.get(m.ChatSession, session_id)
-        return SessionDTO(r.id, r.title, r.created_at) if r else None
+        return self._dto(r) if r else None
 
-    def list(self) -> list[SessionDTO]:
-        rows = self.s.scalars(select(m.ChatSession).order_by(m.ChatSession.created_at.desc()))
-        return [SessionDTO(r.id, r.title, r.created_at) for r in rows]
+    def list(self, username: str | None = None) -> list[SessionDTO]:
+        """All sessions, or only those owned by `username` (plus legacy unowned ones)."""
+        q = select(m.ChatSession).order_by(m.ChatSession.created_at.desc())
+        if username is not None:
+            q = q.where((m.ChatSession.username == username) | (m.ChatSession.username.is_(None)))
+        return [self._dto(r) for r in self.s.scalars(q)]
 
 
 class MessageRepo:
